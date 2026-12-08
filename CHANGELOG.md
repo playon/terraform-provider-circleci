@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+### Added
+
+- Add `circleci_context_restriction` resource (project, expression and group restrictions), importable as `{context_id}/{restriction_id}`
+
 ## [1.1.0] - 2025-06-05
 
 ### Added
