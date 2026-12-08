@@ -229,6 +229,7 @@ func (p *CircleciProvider) Resources(ctx context.Context) []func() resource.Reso
 		NewCheckoutKeyResource,
 		NewContextResource,
 		NewContextEnvVarResource,
+		NewContextRestrictionResource,
 		NewRunnerResourceClassResource,
 		NewRunnerTokenResource,
 		NewProjectResource,
