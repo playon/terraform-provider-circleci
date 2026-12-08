@@ -41,9 +41,18 @@ shopt -s nullglob
 zips=("${dist}/${prefix}"_*.zip)
 (( ${#zips[@]} > 0 )) || { echo "no ${prefix}_*.zip in ${dist}" >&2; exit 1; }
 
-# Every zip named in SHA256SUMS must be present and match, and the signature must verify.
-(cd "$dist" && sha256sum --check --ignore-missing --strict "$(basename "$sums")" >/dev/null) \
-  || { echo "checksum mismatch in ${dist}" >&2; exit 1; }
+# goreleaser lists terraform-registry-manifest.json in SHA256SUMS but leaves it out of dist/.
+# Put it there so the check below can be strict: every file SHA256SUMS names must exist and
+# match, and every zip in dist must be named in SHA256SUMS.
+manifest="${dist}/${prefix}_manifest.json"
+if [[ ! -f "$manifest" ]]; then
+  cp "$(dirname "${BASH_SOURCE[0]}")/../terraform-registry-manifest.json" "$manifest"
+fi
+(cd "$dist" && sha256sum --check --strict "$(basename "$sums")" >/dev/null) \
+  || { echo "checksum mismatch or missing file in ${dist}" >&2; exit 1; }
+for zip in "${zips[@]}"; do
+  grep -qF "  $(basename "$zip")" "$sums" || { echo "$(basename "$zip") is not listed in $(basename "$sums")" >&2; exit 1; }
+done
 gpg --batch --verify "$sig" "$sums" 2>/dev/null \
   || { echo "signature does not verify for $sums" >&2; exit 1; }
 
@@ -68,5 +77,6 @@ upload() {
 }
 
 for zip in "${zips[@]}"; do upload "$zip"; done
+upload "$manifest"
 upload "$sums"
 upload "$sig"
