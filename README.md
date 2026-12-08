@@ -98,29 +98,27 @@ See [docs](docs/index.md)
 
 ## Releasing
 
-Currently, we release locally with [GoReleaser](https://goreleaser.com/install/).
-The config can be found in [.goreleaser.yml](.goreleaser.yml)
+This fork releases to PlayOn's Artifactory, not to the Terraform Registry or GitHub.
+A tag `vX.Y.Z` on `main` starts the `release` workflow in [.circleci/config.yml](.circleci/config.yml). It builds with [GoReleaser](https://goreleaser.com/) ([.goreleaser.yml](.goreleaser.yml)), signs `SHA256SUMS` with our GPG key, and uploads the zips, `SHA256SUMS` and `.sig` to
+`cloudeng-terraform-providers/playon/circleci/<version>/` on `playon.jfrog.io` ([scripts/publish-to-artifactory.sh](scripts/publish-to-artifactory.sh)).
+A published version is never overwritten: the token has no delete permission, so re-releasing a version needs a new tag.
 
 ```console
 # NOTE: make sure documents are generated!
-
-# tag release
 $ git tag vX.Y.Z -m "some message"
-
-# install GoReleaser on MacOS if required
-# See https://goreleaser.com/install/
-$ brew install goreleaser/tap/goreleaser
-
-# set required env vars
-$ export GITHUB_TOKEN="your GitHub Token value, with public_repo scope required"
-$ export GPG_FINGERPRINT="your GPG fingerprint, registered to your Terraform namespace"
-# optional
-$ export GPG_TTY=$(tty)
-
-# make a GitHub release (with artifacts),
-# via GoReleaser
-$ goreleaser release --clean
+$ git push origin vX.Y.Z
 ```
+
+Consume it as `source = "playon.jfrog.io/cloudeng-terraform-providers-rt-ns-playon/circleci"`.
+
+One-time setup, outside this repo:
+
+- The `cloudeng-terraform-providers` repository, its permission and the `cloudeng-terraform-providers-publish` token come from `playon/iac-artifactory`.
+- Create the CircleCI context `terraform-provider-circleci-release` with `GPG_PRIVATE_KEY` (base64 of the armored private key), `GPG_PASSPHRASE`, `GPG_FINGERPRINT` and `ARTIFACTORY_ACCESS_TOKEN`. Restrict it to this project and to tags matching `v<x>.<y>.<z>`.
+- Upload the matching public key to JFrog and select it as the repository's primary key pair.
+
+To rehearse a build and signing locally with a throwaway key, tag locally, then run
+`GPG_FINGERPRINT=<fpr> GPG_PASSPHRASE_FILE=<file> goreleaser release --clean --skip=publish,validate`.
 
 ## Notes
 

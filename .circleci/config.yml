@@ -1,44 +1,100 @@
 version: 2.1
 
-orbs:
-  go: circleci/go@1.7.2
-  tf: circleci/terraform@3.2.0
+# Fork of kelvintaywl/terraform-provider-circleci, released to our own Artifactory.
+#
+# Releases: push a tag vX.Y.Z that is on main. The release job builds with goreleaser, signs
+# SHA256SUMS with our GPG key, and uploads the zips, SHA256SUMS and its .sig to
+# playon.jfrog.io/artifactory/cloudeng-terraform-providers/playon/circleci/<version>/.
+# Nothing is published to GitHub.
+#
+# The upstream acceptance tests (make testacc) need a CircleCI org and token that belong to the
+# upstream author, so they do not run here. The hermetic tests run with `go test`.
 
 executors:
-  go1193:
+  go:
     docker:
-      - image: cimg/go:1.19.3
-  ubuntu2204:
-    machine:
-      image: ubuntu-2204:2022.10.2
+      - image: cimg/go:1.23
+    resource_class: medium
 
 jobs:
   test:
-    executor: go1193
-    resource_class: medium
+    executor: go
     steps:
       - checkout
       - run:
-          name: Install dependencies
-          command: go mod tidy
+          name: Vet
+          command: go vet ./...
       - run:
-          name: Setup and build local binary
-          command: make init
-          environment:
-            OS: linux
-            ARCH: amd64
+          name: Test
+          # Acceptance tests skip themselves unless TF_ACC is set.
+          command: go test ./... -timeout 10m
+
+  release:
+    executor: go
+    steps:
+      - checkout
       - run:
-          name: Debug CircleCI user
+          name: Require a tag on main
           command: |
-            curl -H "Circle-Token: $CIRCLE_TOKEN" https://circleci.com/api/v2/me | jq .
+            git fetch --quiet origin main
+            git merge-base --is-ancestor "$CIRCLE_SHA1" origin/main \
+              || { echo "tag $CIRCLE_TAG is not on main; refusing to release" >&2; exit 1; }
       - run:
-          name: Run acceptance tests
-          command: make testacc
+          name: Install goreleaser
+          command: |
+            version=v1.26.2
+            sha256=cfbdf12e3ea20e4c3a209d07311f43c2e0baf20d5cce09bcdc232567e0f34307
+            curl --fail --silent --show-error --location --output /tmp/goreleaser.tgz \
+              "https://github.com/goreleaser/goreleaser/releases/download/${version}/goreleaser_Linux_x86_64.tar.gz"
+            echo "${sha256}  /tmp/goreleaser.tgz" | sha256sum --check --strict
+            mkdir -p "$HOME/bin"
+            tar -xzf /tmp/goreleaser.tgz -C "$HOME/bin" goreleaser
+      - run:
+          name: Import the signing key
+          command: |
+            umask 077
+            printf '%s' "$GPG_PASSPHRASE" > "$HOME/.gpg-passphrase"
+            printf '%s' "$GPG_PRIVATE_KEY" | base64 --decode | gpg --batch --import
+            echo 'export GPG_PASSPHRASE_FILE="$HOME/.gpg-passphrase"' >> "$BASH_ENV"
+      - run:
+          name: Build and sign
+          # --skip=publish keeps goreleaser from creating a GitHub release.
+          command: |
+            export PATH="$HOME/bin:$PATH"
+            goreleaser release --clean --skip=publish
+      - run:
+          name: Publish to Artifactory
+          command: scripts/publish-to-artifactory.sh "${CIRCLE_TAG#v}" dist
+      - store_artifacts:
+          path: dist
+          destination: dist
 
 workflows:
   on-commit:
     jobs:
       - test:
+          filters:
+            tags:
+              ignore: /.*/
+
+  release:
+    jobs:
+      - test:
+          name: test-before-release
+          filters:
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v[0-9]+\.[0-9]+\.[0-9]+$/
+      - release:
+          # Holds GPG_PRIVATE_KEY, GPG_PASSPHRASE, GPG_FINGERPRINT and ARTIFACTORY_ACCESS_TOKEN.
+          # Restrict this context to this project and to tags matching v<x>.<y>.<z>.
           context:
-            # required to add CIRCLE_TOKEN (for tests)
-            - ktwl41
+            - terraform-provider-circleci-release
+          requires:
+            - test-before-release
+          filters:
+            branches:
+              ignore: /.*/
+            tags:
+              only: /^v[0-9]+\.[0-9]+\.[0-9]+$/

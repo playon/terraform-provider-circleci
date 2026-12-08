@@ -1,6 +1,6 @@
 module github.com/kelvintaywl/terraform-provider-circleci
 
-go 1.19
+go 1.23.0
 
 require (
 	github.com/go-openapi/runtime v0.26.0
